@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createState,act,overlapExample,worksheet} from '../core.mjs';
+const prepared=()=>act(act(createState(),'request','A','hello'),'prepare','A');
+test('request lifecycle does not reopen connection on Handler completion',()=>{let s=act(prepared(),'dispatch');s=act(s,'complete');assert.equal(s.handler,null);assert.equal(s.connections.A.phase,'waiting-rfnm');assert.throws(()=>act(s,'request','A','again'),/RFNM/);s=act(s,'rfnm','A');assert.equal(act(s,'request','A','again').connections.A.phase,'queued');});
+test('working page overlaps preparation for B with A transmission',()=>{const s=overlapExample();assert.equal(s.handler.connection,'A');assert.equal(s.working.connection,'B');assert.equal(s.connections.A.phase,'sending');assert.equal(s.connections.B.phase,'prepared');});
+test('occupied Handler preserves the pending working message',()=>{const s=overlapExample(),copy=structuredClone(s);assert.throws(()=>act(s,'dispatch'),/still sending/);assert.deepEqual(s,copy);});
+test('B may transmit while A waits for RFNM',()=>{let s=act(overlapExample(),'complete');s=act(s,'dispatch');assert.equal(s.handler.connection,'B');assert.equal(s.connections.A.phase,'waiting-rfnm');});
+test('RFNM on one connection cannot release another',()=>{let s=act(act(overlapExample(),'complete'),'dispatch');s=act(s,'complete');s=act(s,'rfnm','A');assert.equal(s.connections.A.phase,'ready');assert.equal(s.connections.B.phase,'waiting-rfnm');});
+test('refuses unsolicited, premature and duplicate RFNM',()=>{assert.throws(()=>act(createState(),'rfnm','A'));assert.throws(()=>act(act(prepared(),'dispatch'),'rfnm','A'));const s=act(act(act(prepared(),'dispatch'),'complete'),'rfnm','A');assert.throws(()=>act(s,'rfnm','A'));});
+test('state transitions are immutable and cannot overwrite queued data',()=>{const s=createState(),next=act(s,'request','A','first');assert.equal(s.connections.A.phase,'ready');assert.throws(()=>act(next,'request','A','second'));assert.equal(next.connections.A.message,'first');});
+test('requires queued data and free working slot',()=>{assert.throws(()=>act(createState(),'prepare','A'));assert.throws(()=>act(overlapExample(),'prepare','B'),/occupied/);assert.throws(()=>act(createState(),'dispatch'));assert.throws(()=>act(createState(),'complete'));});
+test('rejects unknown actions, invalid connection and blank or oversized labels',()=>{assert.throws(()=>act(createState(),'unknown'));assert.throws(()=>act(createState(),'request','C','a'));for(const m of ['', '  ',null,'x'.repeat(81)])assert.throws(()=>act(createState(),'request','A',m));});
+test('worksheet keeps the distinct working and Handler occupants',()=>{const s=worksheet(overlapExample(),['Example loaded']);assert.match(s,/Working slot: B/);assert.match(s,/Handler: A/);assert.match(s,/No timing/);});
